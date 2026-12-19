@@ -1,0 +1,29 @@
+<!--
+  PPE 301 — Extrait de configuration à insérer dans /var/ossec/etc/ossec.conf
+  juste avant la balise fermante </ossec_config> sur VM 2 (192.168.20.10).
+
+  Après modification :
+    sudo cp custom-shuffle.py /var/ossec/integrations/custom-shuffle
+    sudo chown root:wazuh /var/ossec/integrations/custom-shuffle
+    sudo chmod 750 /var/ossec/integrations/custom-shuffle
+    sudo systemctl restart wazuh-manager
+-->
+<ossec_config>
+  <!-- Intégration 1 : Alertes Brute-Force SSH/RDP vers Playbook 1 Shuffle -->
+  <integration>
+    <name>custom-shuffle</name>
+    <hook_url>https://192.168.20.10:3443/api/v1/hooks/webhook_REPLACE_BRUTEFORCE_ID</hook_url>
+    <level>8</level>
+    <group>authentication_failed,authentication_failures,sshd,win_authentication_failed</group>
+    <alert_format>json</alert_format>
+  </integration>
+
+  <!-- Intégration 2 : Alertes FIM / Syscheck / Malware vers Playbook 2 Shuffle -->
+  <integration>
+    <name>custom-shuffle</name>
+    <hook_url>https://192.168.20.10:3443/api/v1/hooks/webhook_REPLACE_MALWARE_ID</hook_url>
+    <level>7</level>
+    <group>syscheck,malware,virus,rootcheck</group>
+    <alert_format>json</alert_format>
+  </integration>
+</ossec_config>

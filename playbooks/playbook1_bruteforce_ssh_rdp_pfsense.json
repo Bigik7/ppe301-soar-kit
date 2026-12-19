@@ -1,0 +1,293 @@
+{
+  "id": "ppe301-playbook-01-bruteforce-pfsense",
+  "name": "PPE301 — Playbook 1 : Brute-Force SSH/RDP -> Enrichissement -> Blocage pfSense -> TheHive",
+  "description": "Détecte les tentatives de force brute SSH/RDP remontées par Wazuh SIEM (level >= 8), enrichit l'adresse IP source via AbuseIPDB, bloque l'IP sur le pare-feu pfSense (VM 1), crée une alerte dans TheHive 5 avec l'observable IP et notifie l'analyste SOC.",
+  "tags": [
+    "PPE301",
+    "Wazuh",
+    "BruteForce",
+    "SSH",
+    "RDP",
+    "AbuseIPDB",
+    "pfSense",
+    "TheHive"
+  ],
+  "is_valid": true,
+  "start": "node-extract-fields",
+  "triggers": [
+    {
+      "id": "trigger-wazuh-bruteforce",
+      "name": "Wazuh_BruteForce_Webhook",
+      "trigger_type": "WEBHOOK",
+      "status": "running",
+      "position": {
+        "x": 100,
+        "y": 200
+      },
+      "parameters": [
+        {
+          "name": "url",
+          "value": "https://192.168.20.10:3443/api/v1/hooks/webhook_REPLACE_BRUTEFORCE_ID"
+        },
+        {
+          "name": "expected_groups",
+          "value": "authentication_failed,sshd,win_authentication_failed"
+        },
+        {
+          "name": "min_level",
+          "value": "8"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "node-extract-fields",
+      "name": "extract_wazuh_alert_fields",
+      "label": "1. Extraction srcip, agent.name, rule.description",
+      "app_name": "Shuffle Tools",
+      "app_version": "1.2.0",
+      "position": {
+        "x": 320,
+        "y": 200
+      },
+      "parameters": [
+        {
+          "name": "srcip",
+          "value": "$exec.network.srcip"
+        },
+        {
+          "name": "agent_name",
+          "value": "$exec.agent.name"
+        },
+        {
+          "name": "agent_ip",
+          "value": "$exec.agent.ip"
+        },
+        {
+          "name": "rule_id",
+          "value": "$exec.rule.id"
+        },
+        {
+          "name": "rule_level",
+          "value": "$exec.rule.level"
+        },
+        {
+          "name": "rule_description",
+          "value": "$exec.rule.description"
+        }
+      ]
+    },
+    {
+      "id": "node-abuseipdb-check",
+      "name": "check_ip_reputation",
+      "label": "2. Enrichissement IP via AbuseIPDB",
+      "app_name": "AbuseIPDB",
+      "app_version": "1.0.0",
+      "position": {
+        "x": 560,
+        "y": 200
+      },
+      "parameters": [
+        {
+          "name": "apikey",
+          "value": "${ABUSEIPDB_API_KEY}"
+        },
+        {
+          "name": "ipAddress",
+          "value": "$extract_wazuh_alert_fields.srcip"
+        },
+        {
+          "name": "maxAgeInDays",
+          "value": "90"
+        },
+        {
+          "name": "confidence_threshold",
+          "value": "50"
+        },
+        {
+          "name": "lab_force_block_rfc1918",
+          "value": "true"
+        }
+      ]
+    },
+    {
+      "id": "node-pfsense-block",
+      "name": "block_ip_on_pfsense",
+      "label": "3. Blocage IP sur pfSense (SSH easyrule)",
+      "app_name": "SSH",
+      "app_version": "1.0.0",
+      "position": {
+        "x": 820,
+        "y": 140
+      },
+      "parameters": [
+        {
+          "name": "host",
+          "value": "192.168.20.1"
+        },
+        {
+          "name": "port",
+          "value": "22"
+        },
+        {
+          "name": "username",
+          "value": "soar-bot"
+        },
+        {
+          "name": "private_key",
+          "value": "${PFSENSE_SSH_KEY_PATH}"
+        },
+        {
+          "name": "command",
+          "value": "/usr/local/bin/easyrule block lan $extract_wazuh_alert_fields.srcip"
+        }
+      ]
+    },
+    {
+      "id": "node-thehive-alert",
+      "name": "create_thehive_alert",
+      "label": "4. Création Alerte TheHive 5 (+ observable IP)",
+      "app_name": "TheHive",
+      "app_version": "2.0.0",
+      "position": {
+        "x": 1080,
+        "y": 140
+      },
+      "parameters": [
+        {
+          "name": "url",
+          "value": "http://192.168.20.10:9000/api/v1/alert"
+        },
+        {
+          "name": "apikey",
+          "value": "${THEHIVE_API_KEY}"
+        },
+        {
+          "name": "title",
+          "value": "[SOAR] Brute-Force bloqué — $extract_wazuh_alert_fields.srcip sur $extract_wazuh_alert_fields.agent_name"
+        },
+        {
+          "name": "type",
+          "value": "wazuh_bruteforce"
+        },
+        {
+          "name": "source",
+          "value": "Wazuh-Shuffle-SOAR"
+        },
+        {
+          "name": "sourceRef",
+          "value": "bf-$exec.alert_id"
+        },
+        {
+          "name": "severity",
+          "value": "3"
+        },
+        {
+          "name": "tlp",
+          "value": "2"
+        },
+        {
+          "name": "description",
+          "value": "Règle Wazuh : $extract_wazuh_alert_fields.rule_id ($extract_wazuh_alert_fields.rule_description)\nIP attaquante : $extract_wazuh_alert_fields.srcip\nScore AbuseIPDB : $check_ip_reputation.data.abuseConfidenceScore %\nAction SOAR : Blocage automatique appliqué sur pfSense (VLAN 10)."
+        },
+        {
+          "name": "observables",
+          "value": [
+            {
+              "dataType": "ip",
+              "data": "$extract_wazuh_alert_fields.srcip",
+              "tlp": 2,
+              "ioc": true,
+              "tags": [
+                "bruteforce",
+                "blocked-pfsense"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "node-notify-analyst",
+      "name": "notify_soc_analyst",
+      "label": "5. Notification Analyste SOC (SMTP / Email)",
+      "app_name": "Email",
+      "app_version": "1.1.0",
+      "position": {
+        "x": 1340,
+        "y": 140
+      },
+      "parameters": [
+        {
+          "name": "smtp_host",
+          "value": "${SMTP_HOST}"
+        },
+        {
+          "name": "smtp_port",
+          "value": "${SMTP_PORT}"
+        },
+        {
+          "name": "username",
+          "value": "${SMTP_USER}"
+        },
+        {
+          "name": "password",
+          "value": "${SMTP_PASSWORD}"
+        },
+        {
+          "name": "recipient",
+          "value": "${SOC_ANALYST_EMAIL}"
+        },
+        {
+          "name": "subject",
+          "value": "[SOC IPNet] IP $extract_wazuh_alert_fields.srcip bloquée sur pfSense"
+        },
+        {
+          "name": "body",
+          "value": "Bonjour Équipe SOC,\n\nLe Playbook 1 (PPE 301) a bloqué automatiquement l'adresse IP $extract_wazuh_alert_fields.srcip suite à une alerte brute-force sur $extract_wazuh_alert_fields.agent_name.\nAlerte TheHive créée : http://192.168.20.10:9000\n"
+        }
+      ]
+    }
+  ],
+  "branches": [
+    {
+      "source_id": "trigger-wazuh-bruteforce",
+      "destination_id": "node-extract-fields",
+      "conditions": []
+    },
+    {
+      "source_id": "node-extract-fields",
+      "destination_id": "node-abuseipdb-check",
+      "conditions": [
+        {
+          "source": "$extract_wazuh_alert_fields.srcip",
+          "condition": "not_empty",
+          "destination": ""
+        }
+      ]
+    },
+    {
+      "source_id": "node-abuseipdb-check",
+      "destination_id": "node-pfsense-block",
+      "conditions": [
+        {
+          "source": "$check_ip_reputation.data.abuseConfidenceScore",
+          "condition": "larger_than_or_equal",
+          "destination": "50",
+          "note": "En lab local (IP RFC1918), autoriser aussi si rule_level >= 8"
+        }
+      ]
+    },
+    {
+      "source_id": "node-pfsense-block",
+      "destination_id": "node-thehive-alert",
+      "conditions": []
+    },
+    {
+      "source_id": "node-thehive-alert",
+      "destination_id": "node-notify-analyst",
+      "conditions": []
+    }
+  ]
+}
